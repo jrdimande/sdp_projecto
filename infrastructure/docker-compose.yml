@@ -1,0 +1,90 @@
+services:
+  postgres-africa:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [africa_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  africa:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: africa
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-africa:5432/bank
+      LEGACY_DB: /legacy/africa.db
+    depends_on:
+      postgres-africa: {condition: service_healthy}
+    volumes:
+      - africa_data:/legacy
+    ports: ["8001:8001"]
+  postgres-america:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [america_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  america:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: america
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-america:5432/bank
+      LEGACY_DB: /legacy/america.db
+    depends_on:
+      postgres-america: {condition: service_healthy}
+    volumes:
+      - america_data:/legacy
+    ports: ["8002:8001"]
+  postgres-europe:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [europe_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  europe:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: europe
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-europe:5432/bank
+      LEGACY_DB: /legacy/europe.db
+    depends_on:
+      postgres-europe: {condition: service_healthy}
+    volumes:
+      - europe_data:/legacy
+    ports: ["8003:8001"]
+  frontend:
+    image: nginx:1.27-alpine
+    depends_on: [africa, america, europe]
+    volumes:
+      - ../frontend:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: ["8080:80"]
+  legacy-gateway:
+    image: eclipse-temurin:21-jdk
+    working_dir: /legacy
+    volumes: [../legacy:/legacy:ro]
+    command: ["sh","-c","javac -d /tmp LegacyGateway.java && java -cp /tmp LegacyGateway"]
+    ports: ["8010:8010"]
+volumes:
+  africa_data:
+  america_data:
+  europe_data:
+  africa_pgdata:
+  america_pgdata:
+  europe_pgdata:

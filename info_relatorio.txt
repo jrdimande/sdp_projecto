@@ -1,0 +1,594 @@
+# 1. VISAO GERAL
+
+## 1.1 Nome e objectivo
+Nome demonstrativo: "Global Scale Bank". O objectivo declarado é construir um prototipo academico de sistemas distribuidos com tres nos regionais, API REST, interface web e processamento de transferencias locais e inter-regionais. [README.md:1-4] [REPORT.md:1-5]
+O âmbito é academico e nao adequado a operacoes bancarias reais. [README.md:145-147] [REPORT.md:82-84]
+
+## 1.2 Arvore completa de directorias e ficheiros do projecto
+Nota: a arvore abaixo exclui o ambiente local ".venv", caches "__pycache__" e definicoes locais ".idea"; sao directorios/ficheiros encontrados no repositorio de trabalho mas nao fazem parte da aplicacao distribuida.
+[.env.example] - configuracao de demonstracao da palavra-passe PostgreSQL.
+[Dockerfile] - imagem Docker Python da aplicacao regional.
+[README.md] - instrucoes de arranque, demonstração, contas e arquitectura.
+[REPORT.md] - resumo técnico e resultados apresentados pelo proprio projecto.
+[dossie_tecnico.txt] - documento técnico existente com resumo, acronimos e lista de nao implementado.
+[main.py] - ficheiro PyCharm de exemplo; nao é usado pelo Dockerfile nem pela aplicacao em app/.
+[app/core.py] - conexoes PostgreSQL, esquema SQL, migracao SQLite e constantes de segredos.
+[app/main.py] - aplicacao FastAPI, endpoints, JWT, RBAC, transferencias, ledger e worker.
+[app/requirements.txt] - dependencias Python fixadas por versao.
+[docs/architecture.md] - diagramas Mermaid e descricao da arquitectura.
+[frontend/index.html] - pagina HTML principal.
+[frontend/app.js] - interface JavaScript, chamadas REST e seleccao de paginas.
+[frontend/styles.css] - estilos da interface.
+[infrastructure/docker-compose.yml] - containers, volumes, portas, imagens e dependencias.
+[infrastructure/nginx.conf] - proxy reverso Nginx das tres APIs.
+[iniciar_demo.sh] - arranque completo, verificacao de saúde e modo opcional de testes.
+[gerir_nos.sh] - parar, ligar e consultar nós Docker.
+[legacy/LegacyGateway.java] - gateway Java HTTP com resposta JSON/XML.
+[tests/integration.sh] - teste de extremo a extremo de transferencias.
+[.idea/*] - definicoes locais do projecto IDE PyCharm; nao sao usadas pelos containers.
+[.venv/*] - ambiente virtual Python local, nao referenciado pela implementacao Docker.
+Fontes da arvore: listar ficheiros do repositorio; resumo de componentes em [README.md:128-139] e [REPORT.md:10-15].
+
+## 1.3 Linguagens, frameworks e versoes exactas
+Python 3.12: imagem base "python:3.12-slim". [Dockerfile:1]
+FastAPI 0.115.6. [app/requirements.txt:1]
+Uvicorn 0.34.0 com extras standard. [app/requirements.txt:2]
+HTTPX 0.28.1. [app/requirements.txt:3]
+Psycopg 3.2.3 com extras binary. [app/requirements.txt:4]
+PostgreSQL 16-alpine. [infrastructure/docker-compose.yml:2,25,48]
+Java JDK 21: imagem eclipse-temurin:21-jdk. [infrastructure/docker-compose.yml:80]
+Nginx 1.27-alpine no frontend. [infrastructure/docker-compose.yml:72]
+Frontend HTML, CSS e JavaScript sem framework definido. [frontend/index.html:1-12] [frontend/app.js:1-168]
+SQL PostgreSQL usado pela aplicacao; o modulo de migracao tambem usa SQLite 3 apenas como origem legada. [app/core.py:82-108]
+Versao exacta do Docker Engine/Compose nao esta fixada. NAO IMPLEMENTADO: linguagem de infraestrutura Docker nao usa version no compose e nao contem pin de versao do Docker Engine/Compose. Procurado em [infrastructure/docker-compose.yml] e [Dockerfile].
+
+## 1.4 Numero de linhas dos ficheiros principais
+app/core.py: 111 linhas. app/main.py: 470 linhas. Dockerfile: 9 linhas.
+README.md: 147 linhas. REPORT.md: 84 linhas. dossie_tecnico.txt: 1325 linhas.
+gerir_nos.sh: 108 linhas. iniciar_demo.sh: 130 linhas.
+infrastructure/docker-compose.yml: 90 linhas. infrastructure/nginx.conf: 50 linhas.
+legacy/LegacyGateway.java: 50 linhas. tests/integration.sh: 38 linhas.
+frontend/app.js: 168 linhas. frontend/index.html: 12 linhas. frontend/styles.css: 19 linhas.
+app/requirements.txt: 4 linhas. main.py: 14 linhas. [.env.example]: 2 linhas.
+Contagens obtidas por wc -l no repositorio.
+
+
+# 2. ARQUITECTURA, REDE E SISTEMAS OPERATIVOS
+
+## 2.1 Serviços Docker Compose
+postgres-africa
+- Imagem: postgres:16-alpine.
+- Portas publicadas: nenhuma; porta de container 5432 nao publicada.
+- Volume: africa_pgdata:/var/lib/postgresql/data.
+- depends_on: nenhum.
+- Healthcheck: pg_isready -U bank -d bank, intervalo 3s, timeout 3s, 30 tentativas.
+- Ambiente: POSTGRES_DB=bank; POSTGRES_USER=bank; POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-academic-demo-db-password}. [infrastructure/docker-compose.yml:2-14]
+
+africa
+- Build: context .., Dockerfile Dockerfile.
+- Porta interna: 8001; publicada 8001:8001.
+- Volume: africa_data:/legacy.
+- depends_on: postgres-africa com condicao service_healthy.
+- Healthcheck Docker: NAO CONFIGURADO.
+- Ambiente: REGION=africa; DATABASE_URL=postgresql://bank:<POSTGRES_PASSWORD>@postgres-africa:5432/bank; LEGACY_DB=/legacy/africa.db. [infrastructure/docker-compose.yml:15-24]
+
+postgres-america
+- Imagem: postgres:16-alpine.
+- Sem porta publicada.
+- Volume: america_pgdata:/var/lib/postgresql/data.
+- Healthcheck: pg_isready -U bank -d bank; 3s/3s/30.
+- Ambiente: POSTGRES_DB=bank; POSTGRES_USER=bank; POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-academic-demo-db-password}. [infrastructure/docker-compose.yml:25-37]
+
+america
+- Build: context ..; Dockerfile.
+- Interna 8001; publicada 8002:8001.
+- Volume america_data:/legacy.
+- depends_on postgres-america, service_healthy.
+- Healthcheck Docker: NAO CONFIGURADO.
+- Ambiente: REGION=america; DATABASE_URL para postgres-america; LEGACY_DB=/legacy/america.db. [infrastructure/docker-compose.yml:38-47]
+
+postgres-europe
+- Imagem postgres:16-alpine.
+- Sem porta publicada.
+- Volume europe_pgdata:/var/lib/postgresql/data.
+- Healthcheck pg_isready -U bank -d bank; 3s/3s/30.
+- Ambiente: POSTGRES_DB=bank; POSTGRES_USER=bank; POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-academic-demo-db-password}. [infrastructure/docker-compose.yml:48-60]
+
+europe
+- Interna 8001; publicada 8003:8001.
+- Volume europe_data:/legacy.
+- depends_on postgres-europe service_healthy.
+- Healthcheck Docker: NAO CONFIGURADO.
+- Ambiente REGION=europe; DATABASE_URL para postgres-europe; LEGACY_DB=/legacy/europe.db. [infrastructure/docker-compose.yml:61-70]
+
+frontend
+- Imagem nginx:1.27-alpine.
+- Porta publicada 8080:80.
+- depends_on: africa, america, europe.
+- Volumes: ../frontend:/usr/share/nginx/html:ro; ./nginx.conf:/etc/nginx/conf.d/default.conf:ro.
+- Ambiente explicito: nenhum.
+- Healthcheck Docker: NAO CONFIGURADO. [infrastructure/docker-compose.yml:71-79]
+
+legacy-gateway
+- Imagem eclipse-temurin:21-jdk.
+- working_dir /legacy.
+- Volume ../legacy:/legacy:ro.
+- Porta publicada 8010:8010.
+- depends_on: nenhum.
+- Ambiente explicito: nenhum.
+- Comando: javac -d /tmp LegacyGateway.java && java -cp /tmp LegacyGateway.
+- Healthcheck Docker: NAO CONFIGURADO. [infrastructure/docker-compose.yml:80-90]
+
+## 2.2 Rede Docker
+Nao existe rede Docker nomeada, subrede, subnet, gateway, endereco IP fixo ou driver declarado no compose. Os serviços usam a rede Compose criada automaticamente. [infrastructure/docker-compose.yml:1-90]
+O DNS interno resolve africa, america, europe e postgres-{regiao}. [README.md:62-64] [docs/architecture.md:21]
+Nginx usa resolver 127.0.0.11 valid=5s nas tres rotas regionais. [infrastructure/nginx.conf:8-12,17-21,26-30]
+IPs fixos/sub-rede: NAO IMPLEMENTADO. Procurado em [infrastructure/docker-compose.yml] e documentacao [README.md].
+
+## 2.3 Configuracao completa do Nginx
+listen 80; server_name _; root /usr/share/nginx/html; index index.html. [infrastructure/nginx.conf:1-5]
+/regional/africa/: resolver 127.0.0.11 valid=5s; backend africa:8001; rewrite /regional/africa/(.*) -> /$1; proxy_pass http://$regional_backend; HTTP/1.1; Host $host; X-Forwarded-For $proxy_add_x_forwarded_for. [infrastructure/nginx.conf:7-15]
+/regional/america/: mesmas diretivas com backend america:8001. [infrastructure/nginx.conf:16-24]
+/regional/europe/: mesmas diretivas com backend europe:8001. [infrastructure/nginx.conf:25-33]
+location /: try_files $uri $uri/ =404. [infrastructure/nginx.conf:35-37]
+location = /index.html: Cache-Control no-store, no-cache, must-revalidate always. [infrastructure/nginx.conf:39-42]
+location ~* \.(js|css)$: Cache-Control no-cache always. [infrastructure/nginx.conf:44-47]
+
+## 2.4 Reinicio, limites, orquestrador
+Restart policies: NAO IMPLEMENTADO. Procurado em [infrastructure/docker-compose.yml:1-90].
+Limites CPU/memoria: NAO IMPLEMENTADO. Procurado em [infrastructure/docker-compose.yml].
+Orquestrador: Docker Compose local; nao existe Kubernetes, Docker Swarm ou outra configuracao de orquestracao. [infrastructure/docker-compose.yml] [REPORT.md:69-80].
+A Dockerfile expoe a porta 8001 e executa uvicorn 0.0.0.0:8001. [Dockerfile:7-9]
+
+## 2.5 Relogios e sincronizacao
+NTP/chrony/systemd-timesyncd: NAO IMPLEMENTADO. Procurado em Dockerfile, compose, scripts, app e nginx; nenhuma configuracao ocorre. [Dockerfile] [infrastructure/docker-compose.yml] [iniciar_demo.sh] [gerir_nos.sh].
+
+## 2.6 Scripts de gestao
+iniciar_demo.sh: verifica Docker, Docker Compose e Docker ativo; executa docker compose up --build -d; aguarda /api/health em cada porta regional ate 60 tentativas de 2 s; reativa cada nó por POST /api/admin/nodes/self/active com o segredo de serviço; volta a aguardar saúde; detecta IPv4 LAN excluindo docker/br-/veth; apresenta URLs; com --test executa tests/integration.sh; tenta abrir o navegador. [iniciar_demo.sh:1-130]
+gerir_nos.sh: no menu ou via argumentos; parar = docker compose stop no nó; ligar = docker compose start, aguarda /api/health ate 60 vezes, envia ativacao interna com X-Service-Secret e aguarda saúde; estado = docker compose ps e curl /api/health. [gerir_nos.sh:1-108]
+Nenhum script usa reinicio automatico do Compose nem healthcheck Docker nas aplicações regionais. [infrastructure/docker-compose.yml].
+
+## 2.7 Sistema de ficheiros distribuido
+NFS/GlusterFS/HDFS/Ceph/DFS: NAO IMPLEMENTADO. Procurado em Dockerfile, Compose, scripts e codigo. [README.md:145] [docs/architecture.md:94-98].
+Volumes Docker implementados:
+- africa_data:/legacy (dados/ficheiros legados africa)
+- america_data:/legacy
+- europe_data:/legacy
+- africa_pgdata:/var/lib/postgresql/data
+- america_pgdata:/var/lib/postgresql/data
+- europe_pgdata:/var/lib/postgresql/data
+[infrastructure/docker-compose.yml:13,24,36,47,59,70,84-90]
+Os volumes africa_data, america_data e europe_data sao independentes e nao sao demonstrados como fich eiros legados distribuídos. [README.md:65-66]
+
+
+# 3. BASES DE DADOS E PROCESSAMENTO DISTRIBUIDO
+
+## 3.1 Esquema PostgreSQL completo
+O DDL seguinte é transcrito do codigo [app/core.py:47-75]:
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+ name TEXT NOT NULL, role TEXT NOT NULL, region TEXT NOT NULL, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, region TEXT NOT NULL,
+ number TEXT UNIQUE NOT NULL, currency TEXT NOT NULL DEFAULT 'USD', balance_cents INTEGER NOT NULL DEFAULT 0,
+ available_cents INTEGER NOT NULL DEFAULT 0, status TEXT DEFAULT 'ACTIVE');
+CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE,
+ source_account TEXT NOT NULL, source_user TEXT NOT NULL, source_region TEXT NOT NULL,
+ destination_account TEXT NOT NULL, destination_user TEXT, destination_region TEXT NOT NULL,
+ amount_cents INTEGER NOT NULL, currency TEXT NOT NULL, type TEXT NOT NULL, description TEXT,
+ reference TEXT, state TEXT NOT NULL, failure_reason TEXT, created_at TEXT NOT NULL,
+ processed_at TEXT, retry_count INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL,
+ account_id TEXT NOT NULL, region TEXT NOT NULL, entry_type TEXT NOT NULL,
+ amount_cents INTEGER NOT NULL, balance_after INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY, actor TEXT, region TEXT, action TEXT NOT NULL,
+ resource TEXT, details TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, region TEXT NOT NULL, transfer_id TEXT,
+ event TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, region TEXT NOT NULL,
+ transfer_id TEXT, message TEXT NOT NULL, read INTEGER DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS node_state(region TEXT PRIMARY KEY, operational INTEGER DEFAULT 1,
+ state TEXT DEFAULT 'ACTIVE', last_heartbeat TEXT, uptime_seconds INTEGER DEFAULT 0,
+ quarantine_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS reconciliation(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL,
+ region TEXT NOT NULL, kind TEXT NOT NULL, details TEXT, status TEXT DEFAULT 'OPEN', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL, destination_region TEXT NOT NULL,
+ payload TEXT NOT NULL, status TEXT DEFAULT 'PENDING', attempts INTEGER DEFAULT 0,
+ next_attempt TEXT, last_error TEXT, created_at TEXT NOT NULL);
+
+Chaves, unicos e defaults: users.id PK, users.email UNIQUE; accounts.id PK, accounts.number UNIQUE; transfers.id PK, transfers.idempotency_key UNIQUE; node_state.region PK. Todas as restantes chave de identificador sao TEXT PRIMARY KEY quando indicado no DDL. Nao existem foreign keys declaradas, nem indices adicionais explicitamente criados. [app/core.py:47-75]
+Nota: a lista confirmada contém exactamente 10 tabelas, nao 9: users, accounts, transfers, ledger, audit, events, notifications, node_state, reconciliation, outbox. [app/core.py:47-75] [app/core.py:77-80]
+
+## 3.2 Replicacao, fragmentacao, failover e propriedade regional
+Cada API usa uma instancia PostgreSQL propria definida pela DATABASE_URL. [infrastructure/docker-compose.yml:15-24,38-47,61-70]
+Dados sao separados por bases/volumes regionais, mas nao existe sharding automatico, replicacao, multi-master ou cluster/failover PostgreSQL. [REPORT.md:17-19] [README.md:128-129]
+Cada nó efetua consultas apenas na sua base via db(REGION) e DATABASE_URL da propria região. [app/core.py:35-45] [app/main.py:66-74]
+Em transferencias, contas/regioes sao verificadas: o nó da origem exige que a conta source.region seja igual a REGION e o destino recebe/cria o credito na sua base. [app/main.py:198-202] [app/main.py:231-243]
+
+## 3.3 Valores monetarios
+Os montantes HTTP são decimal com até duas casas e convertidos para inteiro: amount=int(Decimal(str(payload["amount"])) * 100). [app/main.py:184-191]
+O DDL guarda montantes, saldo e disponível em *_cents INTEGER. USD é o currency pré-definido em contas e nas transferencias. [app/core.py:48-55] [app/main.py:204-205]
+Exemplo 1.25 USD é recebido como 125 cents. [tests/integration.sh:13-16]
+
+## 3.4 Transferencia local, passo a passo
+1. POST /api/transfers recebe JWT e valida role. [app/main.py:180-181]
+2. Valida Decimal positivo e máximo de duas casas; converte para cents. [app/main.py:184-191]
+3. Gera idempotency_key ou usa a chave fornecida. [app/main.py:192]
+4. Procura transfer existente pela chave; se existir devolve o registo existente. [app/main.py:195-197]
+5. Procura conta de origem, verifica pertença ao utilizador CLIENT e verifica source.region == REGION. [app/main.py:198-202]
+6. Cria transfer state=CREATED, type=REGIONAL, reference UUID e retry_count=0. [app/main.py:203-205]
+7. reserve_source verifica saldo disponível, diminui available_cents e insere ledger RESERVE. [app/main.py:121-128]
+8. transition para PENDING. [app/main.py:206-209]
+9. process_transfer transita para PROCESSING. [app/main.py:247-255]
+10. complete_local verifica conta destino, debita balance source, credita balance e available destino, insere ledger DEBIT e CREDIT e transita COMPLETED. [app/main.py:283-296]
+11. add_event cria evento COMPLETED. [app/main.py:295-297]
+O resultado é reconsultado e devolvido. [app/main.py:215-218]
+
+## 3.5 Transferencia inter-regional, passo a passo
+1. create_transfer cria transfer state=CREATED, type=INTER_REGIONAL e reserva na origem como RESERVE. [app/main.py:203-213]
+2. process_transfer transita PROCESSING e insere evento PROCESSING_STARTED. [app/main.py:247-257]
+3. Descobre destination_region e monta URL http://destino:8001/api/inter-region/incoming. [app/main.py:258-262]
+4. O payload é dict(t), amount_cents é substituido e serializado com chaves ordenadas. [app/main.py:258-263]
+5. Assina SHA256-HMAC sobre JSON canonico com SERVICE_SECRET e envia X-Node-Signature. Faz health probe GET /api/health timeout 1.2 s antes do POST. [app/main.py:261-266]
+6. POST usa timeout 3 s. [app/main.py:267]
+7. incoming valida X-Node-Signature sobre o corpo bruto com compare_digest. [app/main.py:220-224]
+8. Se o transfer ID já existe, devolve duplicate=true e o estado atual. [app/main.py:231-233]
+9. No destino, verifica a conta por numero e cria transfer PROCESSING com os dados da origem. [app/main.py:234-237]
+10. Credita balance_cents e available_cents; insere ledger CREDIT. [app/main.py:238-241]
+11. transition para COMPLETED e commit. [app/main.py:242-243]
+12. Se o destino confirmou, a origem transita COMPLETED, debita balance definitivo da origem e insere ledger DEBIT. [app/main.py:268-277]
+13. Qualquer erro no probe, HMAC/HTTP/processamento é passado a quarantine. [app/main.py:278-280]
+
+## 3.6 Estados e transicoes
+Estados do ALLOWED_TRANSITIONS:
+CREATED -> PENDING, FAILED, QUARANTINED.
+PENDING -> PROCESSING, QUARANTINED, FAILED.
+PROCESSING -> COMPLETED, FAILED, QUARANTINED, REVERSED.
+QUARANTINED -> PENDING, PROCESSING, FAILED, REVERSED.
+COMPLETED -> nenhuma.
+FAILED -> PENDING, PROCESSING, REVERSED.
+REVERSED -> nenhuma.
+[app/main.py:163-170]
+States usados no codigo incluem CREATED, PENDING, PROCESSING, QUARANTINED, COMPLETED, FAILED, REVERSED. [app/main.py:163-170]
+transition rejeita transicoes nao listadas. [app/main.py:172-178]
+
+## 3.7 Reserva, ledger, idempotencia, outbox e quarentena
+reserve_source reduz apenas available_cents e insere ledger entry_type=RESERVE; nao altera balance_cents. [app/main.py:121-128]
+Local: idem chave é transfer.idempotency_key UNIQUE e create_transfer devolve o transfer existente. [app/core.py:51] [app/main.py:192-197]
+Inter-regional: incoming usa transfer.id como chave de duplicado e devolve duplicate=true sem criar outra entrada/credito. [app/main.py:231-243]
+O destino confirma uma vez pelo mesmo ID, mas não existe uma tabela dedicada de recebimento além de transfers. [app/core.py:51-56]
+Quarentena cria outbox PENDING, attempts=0, next_attempt=now(), last_error; o payload é json.dumps(dict(t)). [app/main.py:299-306]
+Outbox nao é consultado pelo worker nem processado por uma fila. [app/main.py:450-464]
+
+## 3.8 Worker de recuperacao
+O startup cria asyncio task recovery_worker. [app/main.py:468-470]
+O worker espera 3 s na primeira execução e depois repete a cada 5 s. [app/main.py:450-464]
+Para cada transfer QUARANTINED, faz GET /api/health com timeout 1 s; se 200 chama process_transfer. [app/main.py:454-462]
+process_transfer faz health-check inter-node timeout 1.2 s e POST timeout 3 s. [app/main.py:261-267]
+O POST de recuperacao nao lê o outbox nem usa payload guardado. [app/main.py:450-464]
+retry_count: NAO É incrementado em nenhum lugar. Procurado em [app/main.py] e [app/core.py].
+next_attempt: criado na quarentena mas NAO É usado pelo worker. [app/main.py:304-306] [app/main.py:450-464]
+attempts: criado no outbox mas não é incrementado pelo worker. [app/main.py:304-305] [app/main.py:450-464]
+
+## 3.9 Compensacao, rollback e 2PC
+Nao existe compensacao completa nem rollback financeiro no codigo. REVERSED é uma transicao permitida mas não é criado ledger REVERSAL nem existe endpoint para executar reversao. [app/main.py:163-170]
+Nao existe 2PC, XA, PREPARE/COMMIT distribuido ou coordinador. A implementacao usa Saga simplificada de reserva/credito/debito. [REPORT.md:27] [app/main.py:247-280]
+O modulo de migracao tem rollback explicito em caso de excecao. [app/core.py:104-108]
+
+## 3.10 Transacoes SQL
+Nao existe SQL BEGIN ou COMMIT SQL explicito. O codigo chama c.commit() apos grupos de operacoes. [app/main.py:62-74, 124-128, 211-213, 238-243]
+Nao existe configuracao explicita de isolamento, nivel READ COMMITTED ou equivalentemente definida por codigo. O Psycopg usa o comportamento/default da ligacao PostgreSQL. [app/core.py:35-45]
+Nao existem locks SELECT FOR UPDATE, nem lock SQL manual. Procurado em [app/main.py] e [app/core.py].
+Os commits sao individuais por contextos; reserve_source chama commit e create_transfer chama commit novamente. [app/main.py:121-128] [app/main.py:211-213]
+Psycopg é configurado com connect_timeout=10, row_factory=dict_row. [app/core.py:35-45]
+
+
+# 4. INTEROPERABILIDADE E SERVICOS WEB
+
+## 4.1 Endpoints do FastAPI
+POST /api/auth/login. Autenticacao: nenhuma. Corpo: {"email":"...","password":"..."}. Resposta: {"token":"<JWT>","user":{"id":"...","name":"...","email":"...","role":"...","region":"..."}}. [app/main.py:130-139]
+GET /api/me. Autenticacao Bearer JWT. Roles: SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR, CLIENT, porque qualquer JWT válido passa sem restricao de role. Corpo: nenhum. Resposta com id, name, email, role, region. [app/main.py:141-146]
+GET /api/accounts. Bearer JWT. Roles permitidos: SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR, CLIENT. CLIENT vê contas do próprio utilizador; SUPER_ADMIN vê todas; REGIONAL_ADMIN/AUDITOR vê contas da região atual. Resposta: array de contas. [app/main.py:148-160]
+POST /api/transfers. Bearer JWT. Roles: CLIENT, SUPER_ADMIN, REGIONAL_ADMIN. Corpo: source_account, destination_account, destination_region, amount, description opcional, idempotency_key opcional. Resposta: objeto transfer. [app/main.py:180-218]
+POST /api/inter-region/incoming. Sem JWT; exige X-Node-Signature HMAC-SHA256. Corpo: objeto transfer JSON com id, source_account, source_user, source_region, destination_account, amount_cents, currency, description, reference, created_at. Resposta: {"id":"...","status":"COMPLETED","node":"..."} ou duplicate true. [app/main.py:220-245]
+GET /api/transfers. Bearer JWT. CLIENT vê source_user/destination_user próprios; SUPER_ADMIN vê todas; outros roles? REGIONAL_ADMIN/AUDITOR: source_region/destination_region da região atual. Resposta: array. [app/main.py:309-318]
+GET /api/transfers/{tid}. Bearer JWT. Sem restricao de role adicional. Resposta {"transfer":{...},"events":[...]}. O backend nao verifica que o utilizador pertence a essa transferencia. [app/main.py:320-326]
+GET /api/health. Público, sem Bearer. Resposta ativa: {"region":"...","state":"ACTIVE","uptime":<segundos>,"quarantined":<n>,"failed":<n>}. Inativa: HTTP 503 com {"region":"...","state":"INACTIVE","uptime":<segundos>}. [app/main.py:328-336]
+GET /api/monitor/nodes. Bearer JWT. Roles: SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR. Resposta: array com region, node, state, latency_ms, counts. [app/main.py:338-358]
+GET /api/status/nodes. Público. Resposta: array region/node/state/latency_ms. [app/main.py:360-373]
+POST /api/admin/nodes/self/active. Sem Bearer; exige X-Service-Secret igual ao segredo. Corpo {"active":true|false}. Resposta region/active/state. [app/main.py:375-385]
+POST /api/admin/nodes/{target}/active. Bearer JWT. SUPER_ADMIN. Corpo {"active":true|false}; resposta JSON do nó destino. [app/main.py:387-398]
+GET /api/admin/dashboard. Bearer JWT. SUPER_ADMIN. Sem corpo. Resposta regions[] e totals users/accounts/transfers. [app/main.py:400-412]
+GET /api/admin/summary. Sem Depends JWT; aceita X-Service-Secret ou Bearer de SUPER_ADMIN/REGIONAL_ADMIN/AUDITOR. Resposta region/status/users/accounts/transfers/counts. [app/main.py:414-428]
+GET /api/audit. Bearer JWT. SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR. Sem corpo. Máximo 500 entradas mais recentes. [app/main.py:430-435]
+GET /api/admin/reconcile. Bearer JWT. SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR. Sem corpo. Resposta open_reconciliation_items[] e cria registos reconciliation. [app/main.py:437-447]
+
+Exemplo JSON de login:
+{"email":"eu.client@bank.local","password":"Demo@123"}
+[tests/integration.sh:7]
+Exemplo JSON de transferencia:
+{"source_account":"EU-100001","destination_account":"AF-100001","destination_region":"africa","amount":1.25,"description":"Teste inter-regional","idempotency_key":"integration-inter-<run_id>"}
+[tests/integration.sh:24-27]
+
+## 4.2 OpenAPI
+FastAPI é instanciado sem desativar docs/OpenAPI. Por isso, FastAPI disponibiliza por defeito os endpoints /docs e /openapi.json, mas nao existe ficheiro OpenAPI estático persistido no repositorio. [app/main.py:15] [app/requirements.txt:1]
+NAO IMPLEMENTADO: nao existe openapi.json ou especificacao persistente. Procurado em [app], [docs], [frontend], [infrastructure].
+
+## 4.3 Gateway legado Java
+GET /legacy/partner-status: sem autenticacao, retorna JSON application/json:
+{"parceiro":"LegacyBankGateway","estado":"ATIVO","protocolo":"JSON/XML","linguagem":"Java"}
+Metodo diferente de GET devolve 405 JSON. [legacy/LegacyGateway.java:22-30]
+POST /legacy/validate: sem autenticacao. Espera JSON que contenha referencia/reference e amount_cents inteiro positivo. Resposta valida XML application/xml:
+<?xml version="1.0" encoding="UTF-8"?><Resposta><Estado>VALIDADA</Estado><Parceiro>LegacyBankGateway</Parceiro></Resposta>
+Rejeitada devolve Estado REJEITADA e 400. Metodo/JSON nao permitido devolvem erros JSON/XML conforme o codigo. [legacy/LegacyGateway.java:31-47]
+O gateway esta separado na porta 8010 e nao é chamado por codigo Python. Só é chamado manualmente conforme README. [infrastructure/docker-compose.yml:80-90] [README.md:119-124]
+
+## 4.4 CORBA, RMI, gRPC, SOAP, IDL, naming
+CORBA: NAO IMPLEMENTADO. Procurado em Java/Python/compose. [docs/architecture.md:100]
+RMI: NAO IMPLEMENTADO. Sem java.rmi no gateway. [legacy/LegacyGateway.java]
+gRPC: NAO IMPLEMENTADO. Sem ficheiro proto, porta ou dependencia. Procurado em [app], [legacy], [infrastructure].
+SOAP/WSDL: NAO IMPLEMENTADO. [legacy/LegacyGateway.java] usa HttpServer REST.
+IDL/ORB/naming service: NAO IMPLEMENTADO. [docs/architecture.md:100].
+
+## 4.5 Comunicacao inter-nos
+URLs: http://{regiao}:8001/api/inter-region/incoming e http://{regiao}:8001/api/health. [app/main.py:111-113] [app/main.py:258-267]
+Health inter-nó timeout 1.2 s no process_transfer e timeout 1 s no worker. [app/main.py:264] [app/main.py:455]
+POST inter-regional timeout 3 s. [app/main.py:267]
+Headers inter-nós: X-Node-Signature com hex HMAC-SHA256; Content-Type application/json. [app/main.py:263-267]
+Admin node control: POST http://target:8001/api/admin/nodes/self/active com X-Service-Secret. timeout 2 s. [app/main.py:387-396]
+Admin summary: GET timeout 1.5 s com X-Service-Secret ou Bearer JWT. [app/main.py:400-428]
+
+
+# 5. SEGURANÇA
+
+## 5.1 Palavras-passe
+Algoritmo PBKDF2-HMAC-SHA256. [app/main.py:22-25]
+Salt aleatorio com secrets.token_hex(16), que representa 16 bytes em hexadecimal. [app/main.py:22]
+Iteracoes: 120000. [app/main.py:24] [app/main.py:29]
+Formato armazenado: pbkdf2$<salt>$<digest>. [app/main.py:25]
+Comparacao em tempo constante: hmac.compare_digest(actual, expected). [app/main.py:30]
+
+## 5.2 JWT
+Algoritmo assinatura: HS256 manual. [app/main.py:38-42]
+Biblioteca: implementacao manual com base64, json, hashlib, hmac da biblioteca padrao; nao usa biblioteca JWT. [app/main.py:1] [app/main.py:35-52]
+Validade: exp atual + 28800 segundos (8 horas). [app/main.py:138]
+Claims criados: sub, email, role, region, exp. [app/main.py:138]
+Verificacao: calcula HMAC da parte header.body com JWT_SECRET, usa compare_digest, decodifica payload e verifica exp. Nao valida claims adicionais ou header.alg. [app/main.py:44-52]
+JWT_SECRET: variável JWT_SECRET ou segredo demonstrativo "academic-demo-secret-change-in-production". [app/core.py:8]
+Nao esta definido JWT_SECRET no compose/.env, apenas o fallback de codigo. [infrastructure/docker-compose.yml] [.env.example]
+
+## 5.3 RBAC
+SUPER_ADMIN: login, conta propria/region info via me; pode ver todas as contas; pode criar transferencias; ver todos transfers; monitorar nós; controlar todos nós; dashboard; auditoria; reconciliação. [app/main.py:148-160,180-218,309-318,338-358,387-412,430-447]
+REGIONAL_ADMIN: pode ver contas da região, criar transferencias, ver transferencias da região, monitorar nós, consultar summary/audit/reconcile. [app/main.py:148-160,180-218,309-318,338-358,414-447]
+AUDITOR: pode ver contas da região, ver transferencias da região, monitorar nós, consultar summary/audit/reconcile; nao pode criar transferencias nem controlar nós. [app/main.py:148-160,309-318,338-358,414-447]
+CLIENT: pode ver apenas suas contas, criar transferencias apenas a partir da sua conta, ver transfers em que source_user/destination_user é seu ID. Não pode controlar nós nem dashboard. [app/main.py:148-160,180-218,309-318]
+PUBLIC: login, health e status nodes nao exigem JWT. incoming exige HMAC. [app/main.py:220-245,328-373]
+
+## 5.4 HMAC inter-nos
+Algoritmo HMAC-SHA256. [app/main.py:109] [app/main.py:263]
+O remetente assina JSON canonico (sort_keys=True, separators=(",",":")) do payload. [app/main.py:260-263]
+O destino recalcula HMAC sobre request.body bruto e compara com X-Node-Signature. [app/main.py:220-224]
+Segredo: SERVICE_SECRET do ambiente ou fallback "regional-hmac-secret-change-in-production". [app/core.py:9]
+
+## 5.5 TLS, HTTPS e ligacoes SSL
+TLS/HTTPS: NAO IMPLEMENTADO. Todas as URLs sao http:// dentro da rede Docker e o frontend publicamente é HTTP na porta 8080. [docs/architecture.md:21] [README.md:62]
+mTLS: NAO IMPLEMENTADO. Procurado em Compose, nginx e codigo.
+Certificados: NAO IMPLEMENTADO. Procurado em [infrastructure], [legacy], [Dockerfile].
+Ligacao PostgreSQL SSL: nao definida; DATABASE_URL nao inclui sslmode. NAO EXISTE configuracao de SSL para PostgreSQL. [infrastructure/docker-compose.yml:18,41,64] [app/core.py:35-45]
+
+## 5.6 Segredos, cifragem e configuracao
+PostgreSQL palavra-passe default de compose: academic-demo-db-password; .env.example define um placeholder altere-esta-password. [infrastructure/docker-compose.yml:7] [.env.example:1-2]
+JWT_SECRET e SERVICE_SECRET nao estao no .env.example nem Compose e usam defaults hard-coded no codigo. [app/core.py:8-9]
+Docker secrets: NAO IMPLEMENTADO. Procurado em [infrastructure/docker-compose.yml].
+Cifra em repouso: NAO IMPLEMENTADA. Nao existe configuracao pgcrypto, LUKS, cifragem Docker volume ou chave de aplicacao. Procurado em [app], [Dockerfile], [infrastructure].
+Os passwords de utilizador são hashes, nao texto plano no banco; o seed usa Demo@123 para gerar o hash. [app/main.py:76-105]
+
+## 5.7 CORS, limitacao, MFA e entradas
+CORS: allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]. [app/main.py:17]
+Rate limiting: NAO IMPLEMENTADO. [app/main.py] [infrastructure/nginx.conf]
+MFA: NAO IMPLEMENTADO. Procurado em login/frontend/app.
+Validacao de transferencias: Decimal positivo, finito e ate duas casas; source account, user, region e saldo sao validados. [app/main.py:184-202]
+A entrada de incoming nao valida amount positivo nem source account em detalhe; converte int e usa payload de outra camada. [app/main.py:221-237]
+SQL: aplica placeholders "?" adaptados para "%s"; quase todas as consultas sao parametrizadas. [app/core.py:18-23]
+Migracao SQLite usa f-string para nomes de tabela do conjunto fixo LEGACY_TABLES e PRAGMA table_info({table}), e utiliza placeholders percentuais parametrizados. [app/core.py:82-106]
+
+## 5.8 Vulnerabilidades e mas praticas
+1. Criticidade alta: segredos de demonstracao hard-coded e partilhados em JWT/HMAC e compose; HA. [app/core.py:8-9] [infrastructure/docker-compose.yml:7]
+2. Criticidade alta: HTTP/TLS ausente para frontend/APIs/PostgreSQL/inter-nos. [docs/architecture.md:21] [infrastructure/docker-compose.yml]
+3. Criticidade media: CORS wildcard permite origens quaisquer. [app/main.py:17]
+4. Criticidade media: sem rate limiting ou protecao de brute-force em login. [app/main.py:130-139] [infrastructure/nginx.conf]
+5. Criticidade media: JWT nao valida header alg, nem iss/aud/nbf; verifica apenas assinatura e exp. [app/main.py:44-52]
+6. Criticidade media: incoming nao verifica idade/freshness/replay além do ID unico, e nao valida amount positivo detalhadamente. [app/main.py:220-243]
+7. Criticidade media: segredos demos sao conhecidos e partilha-se o mesmo valor em todos os nos. [app/core.py:8-9]
+8. Criticidade baixa/media: sem MFA. [app/main.py:130-139]
+9. Criticidade media: ausencia de indices explicitos, FK, isolation locks e controlo de concorrencia para balanceamento. [app/core.py:47-75] [app/main.py]
+10. Criticidade baixa: detalhes de erro podem revelar causa a clientes no endpoint de admin nodes. [app/main.py:387-398]
+
+
+# 6. TESTES E TOLERANCIA A FALHAS
+
+## 6.1 Testes integration.sh linha a linha
+Linha 1 define shebang Bash.
+Linhas 2-3 ativa set -e e calcula base Europe/Africa.
+Linha 5 cria run_id por epoch em nanosegundos para evitar colisao das chaves.
+[tests/integration.sh:1-5]
+Linhas 7-8 login Europe como cliente e extrai token com Python.
+Linhas 9-10 login Europe como Administrador Supremo e extrai token admin.
+[tests/integration.sh:7-10]
+Linhas 12-16 cria transferencia local Europa/Europa; verifica state=COMPLETED e imprime LOCAL=COMPLETED.
+[tests/integration.sh:12-16]
+Linhas 17-22 repete a mesma idempotency_key; compara IDs e imprime IDEMPOTENCY=OK.
+[tests/integration.sh:17-22]
+Linhas 24-28 cria transferencia Europe->Africa e verifica COMPLETED; imprime INTER=COMPLETED.
+[tests/integration.sh:24-28]
+Linhas 30-33 desativa logicamente o nó Africa via admin SUPER_ADMIN, cria Europe->Africa, verifica QUARANTINED e imprime QUARANTINE=QUARANTINED.
+[tests/integration.sh:30-33]
+Linhas 35-38 reativa Africa, aguarda 8 s, lista transferencias, procura chave e verifica RECOVERY=COMPLETED.
+[tests/integration.sh:35-38]
+O script usa a palavra-passe Demo@123 embutida e HTTP localhost.
+
+Saidas esperadas quando tudo passa:
+LOCAL=COMPLETED
+IDEMPOTENCY=OK
+INTER=COMPLETED
+QUARANTINE=QUARANTINED
+RECOVERY=COMPLETED
+[tests/integration.sh:16,22,28,33,38]
+
+## 6.2 Comandos de testes e falhas
+Testes: ./tests/integration.sh ou ./iniciar_demo.sh --test. [README.md:36-38,137] [iniciar_demo.sh:109-113]
+Parar nó: docker compose -f infrastructure/docker-compose.yml stop america. [README.md:52]
+Iniciar nó: docker compose -f infrastructure/docker-compose.yml start america. [README.md:52]
+Estado: ./gerir_nos.sh estado america. [README.md:39-42]
+Parar via menu: ./gerir_nos.sh parar america.
+Iniciar via menu: ./gerir_nos.sh ligar america.
+Logs: docker compose -f infrastructure/docker-compose.yml logs -f europe. [README.md:134]
+Parar todos: docker compose -f infrastructure/docker-compose.yml down. [README.md:135]
+Parar PostgreSQL: nao existe script dedicado. Com comando Docker Compose pode usar docker compose -f infrastructure/docker-compose.yml stop postgres-africa (serviço e volume persistentes). NAO EXISTE simulacao documentada para parar PostgreSQL; a inferencia é baseada no nome do serviço. Procurado em scripts [iniciar_demo.sh] [gerir_nos.sh] [README.md].
+
+## 6.3 Comportamento em cenarios de falha
+Destino logicamente inativo: health probe devolve 503 ou status; process_transfer chama quarantine, deixando reserva/source sem debito definitivo e outbox PENDING. [app/main.py:328-336,299-306]
+Destino real parado: probe HTTP falha/exception e quarantine. [app/main.py:261-280]
+A meio da transferencia: sem transacao distribuida nem compensacao completa; origem pode ficar PROCESSING/QUARANTINED dependendo da etapa; destino tem idempotencia pelo ID; no reinicio worker tenta novamente. [app/main.py:247-280,450-464]
+PostgreSQL parado: db() falha ao conectar com timeout 10 s; nao existe fallback/caching. [app/core.py:35-45]
+Recuperacao: worker verifica health e processa transfers QUARANTINED a cada 5 s apos espera inicial de 3 s. [app/main.py:450-464]
+
+## 6.4 Categorias ausentes
+Testes unitarios: NAO IMPLEMENTADO. Procurado em tests/.
+Testes de carga/benchmark: NAO IMPLEMENTADO. Procurado em tests/, README e scripts.
+Prometheus/Grafana: NAO IMPLEMENTADO. Procurado em Compose/app/frontend.
+Logs persistentes: nao existe configuracao de volume ou driver para logs. Logs Docker existem no runtime mas nao há persistencia projectada. [infrastructure/docker-compose.yml]
+Endpoints monitor: /api/health, /api/status/nodes, /api/monitor/nodes. [app/main.py:328-358]
+
+
+# 7. DADOS DE DEMONSTRACAO E EXECUCAO
+
+## 7.1 Utilizadores e contas iniciais
+SUPER_ADMIN: admin@bank.local, nome Admin Supremo, region global. [app/main.py:78-105]
+REGIONAL_ADMIN: admin.africa@bank.local, admin.america@bank.local, admin.europe@bank.local. [app/main.py:78-105]
+AUDITOR: auditor.africa@bank.local, auditor.america@bank.local, auditor.europe@bank.local. [app/main.py:78-105]
+CLIENT: eu.client@bank.local; af.client@bank.local; am.client@bank.local. [app/main.py:78-105]
+Todos sao criados com password_hash PBKDF2 de Demo@123; os hashes nao sao apresentados aqui. [app/main.py:76-105]
+Saldo inicial de cada conta CLIENT: balance_cents=1000000 e available_cents=1000000, isto é 10 000 USD. Moeda USD. [app/main.py:102-103]
+Numeros: Europa EU-100001; Africa AF-100001; America AM-100001. [app/main.py:103]
+Saldos iniciais nao sao publicados para ADMIN em contas separadas. [app/main.py:76-105]
+
+## 7.2 Pré-requisitos
+Docker Engine e Docker Compose. curl requerido pelo scripts. ip, hostname/Ips e xdg-open sao usados quando disponiveis pelo iniciar_demo. [iniciar_demo.sh:1-130] [README.md:7-9]
+Para alterar a palavra-passe PostgreSQL, copiar .env.example para .env antes do primeiro arranque. A palavra-passe nao muda volumes já inicializados. [README.md:9-12]
+
+## 7.3 Arranque do zero
+1. cp .env.example .env e definir POSTGRES_PASSWORD.
+2. ./iniciar_demo.sh ou ./iniciar_demo.sh --test.
+Ou manualmente: docker compose -f infrastructure/docker-compose.yml up --build -d.
+Depois: docker compose -f infrastructure/docker-compose.yml ps.
+[README.md:14-24,43-45] [iniciar_demo.sh:38-130]
+
+## 7.4 Portas e URLs
+Frontend http://localhost:8080 / porta interna 80. [infrastructure/docker-compose.yml:71-79]
+API Africa http://localhost:8001 / interna 8001. [infrastructure/docker-compose.yml:15-24]
+API America http://localhost:8002 / interna 8001. [infrastructure/docker-compose.yml:38-47]
+API Europa http://localhost:8003 / interna 8001. [infrastructure/docker-compose.yml:61-70]
+Gateway legado http://localhost:8010 / interna 8010. [infrastructure/docker-compose.yml:80-90]
+PostgreSQL nao publicado no host. [infrastructure/docker-compose.yml:2-60]
+
+## 7.5 Evidencias para o relatório
+Estado containers: docker compose -f infrastructure/docker-compose.yml ps. [README.md:43-45]
+Login JWT: POST /api/auth/login e capturar a resposta token/user; nao coloque o token inteiro em repositorio/publicacao. [app/main.py:130-139]
+Transferencia COMPLETED: executar transfer através da interface ou curl e capturar Histório. [README.md:79-89]
+Testes: executar ./tests/integration.sh e guardar as cinco linhas de resultado. [tests/integration.sh:16,22,28,33,38]
+Quarentena: desativar destino e enviar transferencia; capturar state QUARANTINED e /api/health. [tests/integration.sh:30-33] [README.md:79-89]
+Recuperacao: reativar destino, aguardar pelo menos cerca de 8 s no script, capturar estado COMPLETED. [tests/integration.sh:35-38]
+Gateway: curl GET /legacy/partner-status e POST /legacy/validate. [README.md:119-124]
+
+
+# 8. LIMITACOES E MELHORIAS
+
+## 8.1 Limitações
+Sem replicacao, sharding, cluster ou failover PostgreSQL. [REPORT.md:17-19]
+Sem TLS/HTTPS/mTLS ou cifragem em repouso. [README.md:145] [docs/architecture.md:92]
+Sem DFS real. [README.md:145] [docs/architecture.md:94-98]
+Sem NTP. Procurado em todos os ficheiros Docker/scripts/app.
+Sem rate limiting, MFA ou Docker secrets. [README.md:145] [dossie_tecnico.txt:1295-1308]
+Sem compensacao completa, 2PC ou coordinator distribuido. [REPORT.md:27] [REPORT.md:69-80]
+Sem load balancer, replicas, autoscaling, K8S/Swarm. [dossie_tecnico.txt:1287-1308]
+Sem healthcheck Docker para APIs/frontend/gateway. [infrastructure/docker-compose.yml]
+Sem indexacao/constraints externas no DDL; sem chaves estrangeiras declaradas. [app/core.py:47-75]
+Sem lock SQL ou nivel de isolamento definido. [app/main.py] [app/core.py]
+Sem testes unitarios, carga ou monitorizacao Prometheus/Grafana. [REPORT.md:83] [dossie_tecnico.txt:1299-1308]
+Outbox tenta_count/next_attempt nao sao utilizados pelo worker. [app/main.py:450-464]
+Retry_count nunca é incrementado. [app/core.py:57] [app/main.py]
+O gateway Java nao participa em transferencias financeiras. [README.md:119-124]
+O ficheiro main.py na raiz é um exemplo PyCharm nao usado. [main.py:1-14] [Dockerfile:5-9]
+Nao existe IP/subrede Docker fixa nem orquestracao multi-host. [infrastructure/docker-compose.yml]
+
+## 8.2 Melhorias concretas ligadas ao codigo
+Configurar TLS em Nginx e ligações psycopg; acrescentar certificados e rotacao de segredos.
+Mover JWT_SECRET/SERVICE_SECRET/POSTGRES_PASSWORD para Docker secrets ou .env externo nao versionado.
+Adicionar tabela Dedicada de idempotencia inter-node ou UNIQUE em transfers já presente no destino.
+Acrescentar retry_count++ e processar due-by next_attempt no worker; usar status/attempts do outbox em vez de ignorar a tabela.
+Implementar compensacao ou debit/credit reversao com transicao REVERSED e ledger REVERSAL.
+Adicionar testes de injecao de falhas em pontos between reserve, outgoing POST, destination commit e origin commit.
+Adicionar SELECT FOR UPDATE ou mecanismo de advisory locks em contas concorrentes.
+Adicionar constraints/indices estrangeiros e índices em estado, regiao e users.email.
+Implementar replicacao/failover PostgreSQL ou um cluster real antes de afirmar alta disponibilidade.
+Adicionar limites CPU/memoria e restart policy no Compose.
+Adicionar healthchecks Docker as APIs/frontend/gateway e NTP/clock sync nos hosts.
+Adicionar rate limiting no Nginx/FastAPI e MFA no login.
+Adicionar Prometheus/Grafana e logs persistentes com volume/driver.
+Integrar o gateway Java no frontend/transferencia apenas se existir uma necessidade funcional e contrato real.
+
+
+# 9. VERIFICACAO DE AFIRMACOES
+
+a) PBKDF2-HMAC-SHA256 com 120 000 iteracoes e salt aleatorio.
+CONFIRMADO. PBKDF2-HMAC-SHA256, secrets.token_hex(16) e 120000. [app/main.py:22-30]
+
+b) JWT HS256 com validade de 28800 s, implementado manualmente com a biblioteca padrao.
+CONFIRMADO. Header HS256 manual, exp +28800 e uso de base64/hashlib/hmac. [app/main.py:35-52] [app/main.py:138]
+
+c) Perfis SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR, CLIENT.
+CONFIRMADO. Os quatro valores existem no seed/RBAC. [app/main.py:78-105,148-160,180-218]
+
+d) Worker inicia 3 s apos arranque e corre 5 s; health-check 1.2 s e POST inter-regional 3 s.
+CONFIRMADO para worker 3 s/5 s e POST 3 s. CONFIRMADO healthcheck 1.2 s em process_transfer; worker usa um GET separado com timeout 1 s. [app/main.py:450-464] [app/main.py:261-267]
+
+e) Nginx usa resolver 127.0.0.11 valid=5s.
+CONFIRMADO nas tres rotas. [infrastructure/nginx.conf:8-12,17-21,26-30]
+
+f) Healthcheck das BD pg_isready a cada 3 s, 30 tentativas.
+CONFIRMADO. Intervalo 3 s, timeout 3 s, retries 30. [infrastructure/docker-compose.yml:8-13,31-36,54-59]
+
+g) Portas APIs 8001/8002/8003, gateway 8010, frontend 8080; PostgreSQL nao publicado no host.
+CONFIRMADO. [infrastructure/docker-compose.yml:15-24,38-47,61-90]
+
+h) Existem 9 tabelas users, accounts, transfers, ledger, audit, events, notifications, node_state, reconciliation, outbox.
+DIVERGENCIA. Existe um conjunto de 10 tabelas, nao 9. As nove da afirmacao existem, mas falta a tabela outbox incluida no DDL. [app/core.py:47-75]
+
+i) Nao existe TLS, NTP, replicacao, DFS, CORBA/RMI, 2PC, rate limiting.
+CONFIRMADO em conjunto. TLS no docs; NTP nao encontrado; replicacao/failover nao implementados; DFS ausente; no CORBA/RMI; 2PC ausente; rate limiting ausente. [docs/architecture.md:92-100] [REPORT.md:69-80] [infrastructure/docker-compose.yml]
+
+j) CORS allow_origins=["*"].
+CONFIRMADO. [app/main.py:17]
+
+k) Testes imprimem LOCAL=COMPLETED, IDEMPOTENCY=OK, INTER=COMPLETED, QUARANTINE=QUARANTINED, RECOVERY=COMPLETED.
+CONFIRMADO no script. [tests/integration.sh:16,22,28,33,38]
+
+l) Codigo usa placeholders "?" mas PostgreSQL usa "%s": adaptacao/compatibilidade SQLite/Postgres.
+DIVERGENCIA do sentido incompleto: existe uma adaptacao, nao uma compatibilidade SQLite/PostgreSQL geral. DatabaseConnection.execute converte cada "?" para "%s" e converte INSERT OR IGNORE para ON CONFLICT DO NOTHING. [app/core.py:18-23]
+Existe também migracao SQLite legada de 10 tabelas para PostgreSQL, lendo sqlite3 e inserindo com placeholders %s. [app/core.py:82-108]
+Nao existe SQLite como base runtime. [app/core.py:35-45].
+
+
+# O QUE EU AINDA TENHO DE FAZER MANUALMENTE
+- Capturas docker compose ps, docker compose logs e estado dos nós.
+- Capturas de login com JWT e interface, mantendo o token oculto.
+- Capturas de transferencia COMPLETED local e inter-regional.
+- Capturas de quarentena e recuperacao COMPLETED.
+- Capturas do gateway Java JSON/XML e dos endpoints /docs e /openapi.json.
+- Capturas de /api/health, monitor nodes e auditoria.
+- Capturas de falha real de container America e de reinicio.
+- Capturas de falha PostgreSQL se a demonstracao incluir o cenário, porque nao existe script dedicado.
+- Diagramas finais de arquitetura, fluxo local, fluxo inter-regional e maquina de estados.
+- Confirmar o nome/link do repositorio Git.
+- Confirmar a distribuicao Linux, IP LAN atual e subrede do anfitriao.
+- Capturar resultados reais do script; os resultados não devem ser apresentados sem execucao.
+- Adicionar as referencias bibliograficas e a metodologia exigida pelo enunciado.

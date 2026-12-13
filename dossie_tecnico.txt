@@ -1,0 +1,1330 @@
+# 0. VISÃO GERAL
+
+Nome do projecto: Global Scale Bank - prototipo academico.
+
+Descricao:
+Sistema bancario distribuido demonstrativo para a disciplina de Sistemas Distribuidos e Paralelos. Inclui tres nos regionais autonomos (Africa, America e Europa), API REST, interface Web e processamento de transferencias locais e inter-regionais. O problema que resolve no contexto academico e demonstrar fragmentacao regional, interoperabilidade, autenticacao, persistencia, transferencias distribuidas, failover regional e reconciliacao.
+
+Baseado em:
+- README.md:1-3
+- README.md:128-130
+- REPORT.md:1-4
+
+Estrutura de pastas:
+
+sdp_projecto/
+├── app/
+│   ├── core.py              Esquema PostgreSQL, ligacao DB e migracao SQLite
+│   ├── main.py              API FastAPI, autenticacao, transferencias e workers
+│   └── requirements.txt     Dependencias Python
+├── frontend/
+│   ├── index.html           Interface Web
+│   ├── app.js               Logica REST
+│   └── styles.css           Estilos
+├── infrastructure/
+│   ├── docker-compose.yml   Containers, volumes e dependencias
+│   └── nginx.conf           Proxy reverso e DNS Docker
+├── legacy/
+│   └── LegacyGateway.java   Gateway legado Java JSON/XML
+├── tests/
+│   └── integration.sh       Testes locais, idempotencia, inter-regionais e recuperacao
+├── docs/
+│   └── architecture.md      Arquitectura e diagramas
+├── Dockerfile               Imagem Python/FastAPI
+├── iniciar_demo.sh          Arranque e verificacao
+├── gerir_nos.sh             Parar, ligar e verificar nos
+├── .env.example             Senha demonstrativa PostgreSQL
+├── README.md                Documentacao principal
+└── REPORT.md                Relatorio tecnico e lacunas
+
+Servicos/modulos:
+- africa: Python/FastAPI, API regional da Africa.
+- america: Python/FastAPI, API regional da America.
+- europe: Python/FastAPI, API regional da Europa.
+- postgres-africa: PostgreSQL 16, dados da Africa.
+- postgres-america: PostgreSQL 16, dados da America.
+- postgres-europe: PostgreSQL 16, dados da Europa.
+- frontend: Nginx, HTML, CSS e JavaScript.
+- legacy-gateway: Java 21, endpoint legado JSON/XML.
+- iniciar_demo.sh: Bash, arranque e verificacao.
+- gerir_nos.sh: Bash, gestao real dos containers.
+- tests/integration.sh: Bash/curl/Python, integracao.
+
+Versoes principais:
+- Python 3.12-slim: Dockerfile:1
+- FastAPI 0.115.6: app/requirements.txt:1
+- Uvicorn 0.34.0: app/requirements.txt:2
+- HTTPX 0.28.1: app/requirements.txt:3
+- psycopg[binary] 3.2.3: app/requirements.txt:4
+- PostgreSQL 16 Alpine
+- Java Eclipse Temurin 21 JDK
+- Nginx 1.27 Alpine
+
+
+# 1. STACK TECNOLOGICA
+
+Linguagens por servico:
+- Python: tres APIs regionais.
+- SQL/PostgreSQL: todas as bases regionais.
+- Java: gateway legado.
+- JavaScript/HTML/CSS: frontend.
+- Bash: scripts de arranque e gestao.
+- Nginx: configuracao de proxy.
+
+Sistemas operativos:
+- python:3.12-slim: Debian-based, a distribuicao exacta nao esta fixa por digest.
+- postgres:16-alpine: Alpine Linux.
+- nginx:1.27-alpine: Alpine Linux.
+- eclipse-temurin:21-jdk: imagem Temurin Linux; SO/distribuicao exacta nao confirmada pelo projecto.
+- Ubuntu: indicado no README como ambiente de execucao, mas nao confirmado pelo ficheiro Docker. README.md:5.
+
+Virtualizacao/contenizacao:
+- Docker: implementado.
+- Docker Compose: implementado.
+- VirtualBox/VM: NAO IMPLEMENTADO.
+- Kubernetes: NAO IMPLEMENTADO.
+- Docker Swarm: NAO IMPLEMENTADO.
+- Restart policy: NAO IMPLEMENTADO.
+- Limits de CPU/memoria: NAO IMPLEMENTADO.
+
+Frameworks/bibliotecas:
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+psycopg[binary]==3.2.3
+
+URL do repositorio:
+NAO CONFIRMADO. O ambiente nao contem remoto Git configurado.
+
+
+# 2. TOPOLOGIA DE REDE E INFRAESTRUTURA
+
+Lista completa dos nos:
+
+postgres-africa
+- Imagem: postgres:16-alpine
+- Funcao: PostgreSQL regional da Africa
+- IP: atribuido dinamicamente pelo Docker; NAO CONFIRMADO e nao fixo
+- Porta interna: 5432
+- Porta externa: nao publicada
+- Rede: infrastructure_default
+- Volume: africa_pgdata:/var/lib/postgresql/data
+- Dependencias: nenhuma
+
+africa
+- Imagem: Dockerfile local
+- Funcao: API regional da Africa
+- IP: dinamico
+- Porta interna: 8001
+- Porta externa: 8001
+- Rede: infrastructure_default
+- Volume: africa_data:/legacy
+- Dependencia: postgres-africa com healthcheck saudavel
+
+postgres-america
+- Imagem: postgres:16-alpine
+- Funcao: PostgreSQL regional da America
+- IP: dinamico
+- Porta interna: 5432
+- Porta externa: nao publicada
+- Rede: infrastructure_default
+- Volume: america_pgdata:/var/lib/postgresql/data
+- Dependencias: nenhuma
+
+america
+- Imagem: Dockerfile local
+- Funcao: API regional da America
+- IP: dinamico
+- Porta interna: 8001
+- Porta externa: 8002
+- Rede: infrastructure_default
+- Volume: america_data:/legacy
+- Dependencia: postgres-america com healthcheck saudavel
+
+postgres-europe
+- Imagem: postgres:16-alpine
+- Funcao: PostgreSQL regional da Europa
+- IP: dinamico
+- Porta interna: 5432
+- Porta externa: nao publicada
+- Rede: infrastructure_default
+- Volume: europe_pgdata:/var/lib/postgresql/data
+- Dependencias: nenhuma
+
+europe
+- Imagem: Dockerfile local
+- Funcao: API regional da Europa
+- IP: dinamico
+- Porta interna: 8001
+- Porta externa: 8003
+- Rede: infrastructure_default
+- Volume: europe_data:/legacy
+- Dependencia: postgres-europe com healthcheck saudavel
+
+frontend
+- Imagem: nginx:1.27-alpine
+- Funcao: interface Web e proxy
+- IP: dinamico
+- Porta interna: 80
+- Porta externa: 8080
+- Rede: infrastructure_default
+- Volumes: ../frontend:/usr/share/nginx/html:ro e ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+- Dependencias: africa, america, europe
+
+legacy-gateway
+- Imagem: eclipse-temurin:21-jdk
+- Funcao: gateway Java JSON/XML
+- IP: dinamico
+- Porta interna: 8010
+- Porta externa: 8010
+- Rede: infrastructure_default
+- Volume: ../legacy:/legacy:ro
+- Dependencias: nenhuma
+
+Redes:
+- infrastructure_default
+- Driver: NAO CONFIRMADO explicitamente no Compose.
+- Subnet: NAO CONFIRMADO.
+- Gateway: NAO CONFIRMADO.
+- Redes externas: NAO IMPLEMENTADO.
+
+Resolucao de nomes:
+- Docker Compose resolve automaticamente os nomes dos containers.
+- Nginx usa o resolvedor interno 127.0.0.11.
+- Nomes: africa, america, europe, postgres-africa, postgres-america, postgres-europe.
+- NAO CONFIRMADO: DNS publico, BIND, /etc/hosts gerido pelo projecto.
+
+Diagrama Mermaid:
+
+```mermaid
+flowchart LR
+  Browser[Browser/Telefone] -->|HTTP :8080| Nginx[Frontend Nginx]
+  Nginx -->|/regional/africa| AF[africa :8001]
+  Nginx -->|/regional/america| AM[america :8001]
+  Nginx -->|/regional/europe| EU[europe :8001]
+  AF <-->|HTTP REST + JSON + HMAC| AM
+  AM <-->|HTTP REST + JSON + HMAC| EU
+  EU <-->|HTTP REST + JSON + HMAC| AF
+  AF --> DBA[(PostgreSQL 16 Africa)]
+  AM --> DBM[(PostgreSQL 16 America)]
+  EU --> DBE[(PostgreSQL 16 Europe)]
+  EU -->|JSON| LEG[Legacy Gateway Java :8010]
+  LEG -->|XML| EU
+```
+
+Docker Compose completo:
+
+`infrastructure/docker-compose.yml`
+
+```yaml
+services:
+  postgres-africa:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [africa_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  africa:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: africa
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-africa:5432/bank
+      LEGACY_DB: /legacy/africa.db
+    depends_on:
+      postgres-africa: {condition: service_healthy}
+    volumes:
+      - africa_data:/legacy
+    ports: ["8001:8001"]
+  postgres-america:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [america_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  america:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: america
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-america:5432/bank
+      LEGACY_DB: /legacy/america.db
+    depends_on:
+      postgres-america: {condition: service_healthy}
+    volumes:
+      - america_data:/legacy
+    ports: ["8002:8001"]
+  postgres-europe:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-academic-demo-db-password}
+    volumes: [europe_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  europe:
+    build: {context: .., dockerfile: Dockerfile}
+    environment:
+      REGION: europe
+      DATABASE_URL: postgresql://bank:${POSTGRES_PASSWORD:-academic-demo-db-password}@postgres-europe:5432/bank
+      LEGACY_DB: /legacy/europe.db
+    depends_on:
+      postgres-europe: {condition: service_healthy}
+    volumes:
+      - europe_data:/legacy
+    ports: ["8003:8001"]
+  frontend:
+    image: nginx:1.27-alpine
+    depends_on: [africa, america, europe]
+    volumes:
+      - ../frontend:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: ["8080:80"]
+  legacy-gateway:
+    image: eclipse-temurin:21-jdk
+    working_dir: /legacy
+    volumes: [../legacy:/legacy:ro]
+    command: ["sh","-c","javac -d /tmp LegacyGateway.java && java -cp /tmp LegacyGateway"]
+    ports: ["8010:8010"]
+volumes:
+  africa_data:
+  america_data:
+  europe_data:
+  africa_pgdata:
+  america_pgdata:
+  europe_pgdata:
+```
+
+Configuracao Nginx completa:
+
+`infrastructure/nginx.conf`
+
+```nginx
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    location /regional/africa/ {
+        resolver 127.0.0.11 valid=5s;
+        set $regional_backend africa:8001;
+        rewrite ^/regional/africa/(.*)$ /$1 break;
+        proxy_pass http://$regional_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location /regional/america/ {
+        resolver 127.0.0.11 valid=5s;
+        set $regional_backend america:8001;
+        rewrite ^/regional/america/(.*)$ /$1 break;
+        proxy_pass http://$regional_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_forwarded;
+    }
+
+    location /regional/europe/ {
+        resolver 127.0.0.11 valid=5s;
+        set $regional_backend europe:8001;
+        rewrite ^/regional/europe/(.*)$ /$1 break;
+        proxy_pass http://$regional_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        try_files $uri =404;
+    }
+
+    location ~* \.(js|css)$ {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+}
+```
+
+
+# 3. SISTEMAS OPERATIVOS DISTRIBUIDOS
+
+Configuracao de recursos:
+- Limites CPU: NAO IMPLEMENTADO.
+- Limites memoria: NAO IMPLEMENTADO.
+- restart policies: NAO IMPLEMENTADO.
+- Healthcheck aplicacional: NAO IMPLEMENTADO no Compose.
+- Healthcheck PostgreSQL: implementado.
+- Orquestracao: NAO IMPLEMENTADO.
+
+Healthcheck real:
+
+```yaml
+healthcheck:
+  test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+  interval: 3s
+  timeout: 3s
+  retries: 30
+```
+
+Sincronizacao de relogios:
+NAO IMPLEMENTADO. Nao existem NTP, chrony, systemd-timesyncd ou configuracao equivalente.
+
+Gestao de processos:
+- Docker inicia os processos.
+- Uvicorn executa cada API regional.
+- A comunicacao usa HTTPX e HTTP dentro da rede Docker.
+- Nginx expõe o frontend.
+
+Comandos existentes:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml ps
+docker compose -f infrastructure/docker-compose.yml logs -f europe
+docker compose -f infrastructure/docker-compose.yml stop america
+docker compose -f infrastructure/docker-compose.yml start america
+./gerir_nos.sh estado america
+./gerir_nos.sh parar america
+./gerir_nos.sh ligar america
+```
+
+
+# 4. SISTEMA DE FICHEIROS DISTRIBUIDO (DFS)
+
+Tecnologia: NAO IMPLEMENTADO.
+
+Nao existem NFS, GlusterFS, HDFS, Ceph ou outro DFS.
+
+Volumes existentes:
+
+```yaml
+africa_data:/legacy
+america_data:/legacy
+europe_data:/legacy
+africa_pgdata:/var/lib/postgresql/data
+america_pgdata:/var/lib/postgresql/data
+europe_pgdata:/var/lib/postgresql/data
+```
+
+Os volumes *_data nao sao partilhados. Eles montam bases SQLite antigas apenas para importar dados:
+
+```yaml
+LEGACY_DB: /legacy/africa.db
+LEGACY_DB: /legacy/america.db
+LEGACY_DB: /legacy/europe.db
+```
+
+Dados armazenados:
+- PostgreSQL: utilizadores, contas, transferencias, ledger, auditoria, eventos, estado de nos e outbox.
+- SQLite antigo: apenas fonte de migracao legada.
+- Nao existe armazenamento distribuido de logs/auditoria/ficheiros de transacao.
+
+Testes concorrentes: NAO IMPLEMENTADO.
+Falha do servidor DFS: NAO IMPLEMENTADO.
+
+
+# 5. BASE DE DADOS DISTRIBUIDA
+
+SGBD:
+- PostgreSQL 16 Alpine.
+- Tres instancias independentes.
+- Modelo de fragmentacao regional, nao replicacao.
+- Mestre-escravo: NAO IMPLEMENTADO.
+- Multi-master: NAO IMPLEMENTADO.
+- Sharding automatico: NAO IMPLEMENTADO.
+- Cluster/failover: NAO IMPLEMENTADO.
+
+Nos:
+postgres-africa: bank, porta 5432 interna, volume africa_pgdata.
+postgres-america: bank, porta 5432 interna, volume america_pgdata.
+postgres-europe: bank, porta 5432 interna, volume europe_pgdata.
+
+Esquema real completo:
+
+`app/core.py:45-74`
+
+```sql
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+ name TEXT NOT NULL, role TEXT NOT NULL, region TEXT NOT NULL, active INTEGER DEFAULT 1);
+
+CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, region TEXT NOT NULL,
+ number TEXT UNIQUE NOT NULL, currency TEXT NOT NULL DEFAULT 'USD', balance_cents INTEGER NOT NULL DEFAULT 0,
+ available_cents INTEGER NOT NULL DEFAULT 0, status TEXT DEFAULT 'ACTIVE');
+
+CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE,
+ source_account TEXT NOT NULL, source_user TEXT NOT NULL, source_region TEXT NOT NULL,
+ destination_account TEXT NOT NULL, destination_user TEXT, destination_region TEXT NOT NULL,
+ amount_cents INTEGER NOT NULL, currency TEXT NOT NULL, type TEXT NOT NULL, description TEXT,
+ reference TEXT, state TEXT NOT NULL, failure_reason TEXT, created_at TEXT NOT NULL,
+ processed_at TEXT, retry_count INTEGER DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL,
+ account_id TEXT NOT NULL, region TEXT NOT NULL, entry_type TEXT NOT NULL,
+ amount_cents INTEGER NOT NULL, balance_after INTEGER NOT NULL, created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY, actor TEXT, region TEXT, action TEXT NOT NULL,
+ resource TEXT, details TEXT, created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, region TEXT NOT NULL, transfer_id TEXT,
+ event TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, region TEXT NOT NULL,
+ transfer_id TEXT, message TEXT NOT NULL, read INTEGER DEFAULT 0, created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS node_state(region TEXT PRIMARY KEY, operational INTEGER DEFAULT 1,
+ state TEXT DEFAULT 'ACTIVE', last_heartbeat TEXT, uptime_seconds INTEGER DEFAULT 0,
+ quarantine_count INTEGER DEFAULT 0, failed_count INTEGER DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS reconciliation(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL,
+ region TEXT NOT NULL, kind TEXT NOT NULL, details TEXT, status TEXT DEFAULT 'OPEN', created_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, transfer_id TEXT NOT NULL,
+ destination_region TEXT NOT NULL, payload TEXT NOT NULL, status TEXT DEFAULT 'PENDING',
+ attempts INTEGER DEFAULT 0, next_attempt TEXT, last_error TEXT, created_at TEXT NOT NULL);
+```
+
+Alta disponibilidade:
+- Replica PostgreSQL: NAO IMPLEMENTADO.
+- Failover automatico: NAO IMPLEMENTADO.
+- Reinicio manual: implementado com Docker Compose.
+- Volumes persistentes: implementados.
+- Perda da instancia PostgreSQL regional: o no dessa regiao perde persistencia.
+
+Consistencia dos saldos:
+- reserva: available_cents e reduzido na origem;
+- credito: destino recebe balance_cents e available_cents;
+- conclusao: origem desconta balance_cents;
+- idempotency_key UNIQUE protege repeticoes locais;
+- ID da transferencia protege creditos duplicados no destino.
+
+Teorema/modelo:
+- ACID: garantias locais de PostgreSQL e operacoes SQL.
+- BASE: inter-regional com escrow em failover e entrega eventual.
+- CAP: nao existe cluster replicado. Em cada regiao, falha da base reduz disponibilidade e nao existe alternativa automatica.
+
+
+# 6. TRANSACOES DISTRIBUIDAS
+
+Mecanismo:
+- Saga simplificada.
+- 2PC: NAO IMPLEMENTADO.
+
+Fluxo normal:
+1. Cliente envia POST /api/transfers com JWT.
+2. Origem valida conta, utilizador e saldo.
+3. Origem cria transferencia em CREATED.
+4. Origem reduz available_cents e cria ledger RESERVE.
+5. Estado passa para PENDING e depois PROCESSING.
+6. Origem envia POST /api/inter-region/incoming ao destino.
+7. Destino verifica assinatura HMAC.
+8. Destino verifica ID; se ja existir, devolve duplicado.
+9. Destino credita balance_cents e available_cents.
+10. Destino marca PROCESSING e depois COMPLETED.
+11. Origem desconta balance_cents e marca COMPLETED.
+
+Transferencia local:
+- Decrementa balance_cents da origem.
+- Incrementa balance_cents e available_cents do destino.
+- Cria ledger DEBIT e ledger CREDIT.
+- Marca COMPLETED.
+
+Reserva real:
+
+`app/main.py:120-128`
+
+```python
+def reserve_source(c, account, amount, transfer_id):
+    if account["available_cents"] < amount:
+        raise ValueError("Insufficient available balance")
+    c.execute("UPDATE accounts SET available_cents=available_cents-? WHERE id=?", (amount,account["id"]))
+    balance = c.execute("SELECT balance_cents FROM accounts WHERE id=?", (account["id"],)).fetchone()["balance_cents"]
+    c.execute("INSERT INTO ledger VALUES(?,?,?,?,?,?,?,?)",
+              (uid("ldg-"),transfer_id,account["id"],REGION,"RESERVE",amount,balance,now()))
+    c.commit()
+```
+
+Entrada no destino:
+
+`app/main.py:220-245`
+
+```python
+existing = c.execute("SELECT * FROM transfers WHERE id=?", (tid,)).fetchone()
+if existing:
+    return {"id":tid,"status":existing["state"],"duplicate":True}
+
+c.execute("UPDATE accounts SET balance_cents=balance_cents+?,available_cents=available_cents+?",
+          (amount,amount,account["id"]))
+transition(c,tid,"COMPLETED")
+c.commit()
+```
+
+Falhas:
+- HTTPX healthcheck timeout: 1.2 segundos.
+- POST inter-regional timeout: 3 segundos.
+- Falha do destino: operacao usa escrow numa regiao de failover e passa a REROUTED.
+- Worker inicia apos 3 segundos e verifica a cada 5 segundos.
+- Retry_count: existe no esquema, mas nao e incrementado pelo worker.
+- Outbox regista a regiao de failover e o worker repete a aceitacao do escrow de forma idempotente.
+- A regiao de failover entrega o credito ao destino quando este recuperar; a origem atualiza o estado para COMPLETED.
+- Se nao houver outra regiao ativa, o escrow e persistido na origem.
+- Rollback completo: NAO CONFIRMADO.
+- Compensacao financeira reversa: NAO IMPLEMENTADO de forma completa.
+- Idempotencia inter-regional: implementada pelo ID da transferencia.
+- Idempotencia local: implementada por idempotency_key UNIQUE.
+
+Diagrama normal:
+
+```mermaid
+sequenceDiagram
+  actor Cliente
+  participant EU as API origem
+  participant DBE as PostgreSQL origem
+  participant AF as API destino
+  participant DBA as PostgreSQL destino
+  Cliente->>EU: POST /api/transfers
+  EU->>DBE: validar saldo e reservar
+  EU->>AF: POST /api/inter-region/incoming
+  AF->>DBA: verificar id e creditar
+  AF-->>EU: COMPLETED
+  EU->>DBE: debitar saldo contabilistico
+  EU-->>Cliente: COMPLETED
+```
+
+Diagrama com falha:
+
+```mermaid
+sequenceDiagram
+  actor Cliente
+  participant EU as API origem
+  participant DBE as PostgreSQL origem
+  participant AF as API destino
+  participant AM as API failover
+  Cliente->>EU: POST /api/transfers
+  EU->>DBE: reservar funds
+  EU->>AF: healthcheck/POST
+  AF-->>EU: indisponivel
+  EU->>AM: guardar credito em escrow
+  AM-->>EU: escrow confirmado; estado REROUTED
+  loop workers 5s
+    AM->>AF: verificar saude e entregar credito
+    EU->>AM: consultar estado de entrega
+  end
+  AF-->>EU: disponivel
+  AM->>AF: reenviar payload idempotente
+  AF-->>AM: credito confirmado
+  EU->>DBE: marcar COMPLETED
+  EU-->>Cliente: COMPLETED
+```
+
+
+# 7. OBJECTOS DISTRIBUIDOS (OMG/OMA - CORBA/RMI)
+
+CORBA: NAO IMPLEMENTADO.
+Java RMI: NAO IMPLEMENTADO.
+IDL .proto RMI interface: NAO IMPLEMENTADO.
+ORB: NAO IMPLEMENTADO.
+Naming service: NAO IMPLEMENTADO.
+
+Abstracao equivalente:
+- REST/JSON/HTTP e a abstracao usada.
+- A camada Nginx atua como proxy para os nos.
+- Os contratos sao metodos HTTP e JSON, nao interfaces OMG.
+- A interface Java usa JSON de entrada e XML de saida.
+
+Ficheiro de objeto distribuido:
+- NAO EXISTE.
+- O gateway Java nao usa um ORB e nao implementa um registry.
+
+Mapeamento OMA:
+- Object Request Broker: substituido parcialmente por HTTP/Nginx.
+- Object Services: bases PostgreSQL e endpoints.
+- Common Facilities: autenticacao, auditoria e monitorizacao sao locais/duplicados.
+- Application Objects: APIs FastAPI e gateway Java.
+- Mapeamento completo oficial OMA: NAO IMPLEMENTADO.
+
+
+# 8. SERVICOS WEB E INTEROPERABILIDADE
+
+Tipo principal:
+- REST/JSON FastAPI.
+- Java gateway HTTP JSON/XML.
+- gRPC: NAO IMPLEMENTADO.
+- SOAP/WSDL: NAO IMPLEMENTADO.
+- OpenAPI/Swagger: nao existe ficheiro estatico. O FastAPI gera OpenAPI dinamicamente em /docs e /openapi.json.
+
+Endpoints reais da API regional:
+
+POST /api/auth/login
+- Publico.
+- Login por email/password.
+- Request: {"email":"eu.client@bank.local","password":"Demo@123"}
+- Response: token JWT e dados do utilizador.
+
+GET /api/me
+- JWT Bearer.
+- Dados do utilizador atual.
+
+GET /api/accounts
+- JWT Bearer.
+- SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR ou CLIENT.
+- Clientes veem apenas contas do utilizador.
+
+POST /api/transfers
+- JWT Bearer.
+- Roles permitidos: CLIENT, SUPER_ADMIN, REGIONAL_ADMIN.
+- Exemplo:
+{"source_account":"EU-100001","destination_account":"AF-100001","destination_region":"africa","amount":5.00,"description":"Demonstracao","idempotency_key":"teste-1"}
+
+POST /api/inter-region/incoming
+- Assinatura X-Node-Signature.
+- Confirma ou credita transferencias inter-regionais.
+- Nao usa JWT.
+
+GET /api/transfers
+- JWT Bearer.
+- Lista transferencias visiveis conforme role.
+
+GET /api/transfers/{tid}
+- JWT Bearer.
+- Detalhe e eventos.
+
+GET /api/health
+- Publico.
+- Estado, uptime, transferencia redirecionada e falhada.
+
+GET /api/monitor/nodes
+- JWT Bearer.
+- Roles: SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR.
+
+GET /api/status/nodes
+- Publico.
+- Estado e latencia dos tres nos.
+
+POST /api/admin/nodes/self/active
+- Header X-Service-Secret.
+- Ativa ou desativa o no local.
+
+POST /api/admin/nodes/{target}/active
+- JWT Bearer.
+- Apenas SUPER_ADMIN.
+- Contacta o no alvo com X-Service-Secret.
+
+GET /api/admin/dashboard
+- JWT Bearer.
+- Apenas SUPER_ADMIN.
+
+GET /api/admin/summary
+- X-Service-Secret ou JWT com role autorizado.
+
+GET /api/audit
+- JWT Bearer.
+- Roles SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR.
+
+GET /api/admin/reconcile
+- JWT Bearer.
+- Roles SUPER_ADMIN, REGIONAL_ADMIN, AUDITOR.
+
+Endpoints legado:
+
+GET /legacy/partner-status
+- Publico.
+- Produz JSON.
+
+POST /legacy/validate
+- Publico.
+- Recebe JSON.
+- Produz XML.
+
+Exemplo legado:
+
+```bash
+curl http://localhost:8010/legacy/partner-status
+
+curl -i -X POST http://localhost:8010/legacy/validate \
+  -H 'Content-Type: application/json' \
+  -d '{"reference":"ref-demo","amount_cents":500}'
+```
+
+Resposta XML esperada:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Resposta>
+  <Estado>VALIDADA</Estado>
+  <Parceiro>LegacyBankGateway</Parceiro>
+</Resposta>
+```
+
+Interoperabilidade:
+- Python/FastAPI e Java comunicam por HTTP.
+- Python/Java usam representacoes diferentes mas sem chamada financeira integrada no fluxo principal.
+- Python usa JSON interno e HMAC-SHA256.
+- Java usa JSON/XML.
+
+Comandos curl:
+
+```bash
+curl http://localhost:8080/regional/europe/api/health
+curl http://localhost:8080/regional/europe/api/status/nodes
+curl http://localhost:8001/api/health
+curl http://localhost:8002/api/health
+curl http://localhost:8003/api/health
+```
+
+
+# 9. SEGURANCA
+
+Autenticacao:
+- JWT HS256 implementado manualmente.
+- Expiracao: 28800 segundos, ou seja 8 horas.
+- Claims: sub, email, role, region, exp.
+- Header: Authorization: Bearer TOKEN.
+
+Codigo real:
+
+`app/main.py:38-56`
+
+```python
+def jwt_create(payload):
+    header = b64({"alg":"HS256","typ":"JWT"})
+    body = b64(payload)
+    sig = base64.urlsafe_b64encode(
+        hmac.new(JWT_SECRET.encode(), f"{header}.{body}".encode(), hashlib.sha256).digest()
+    ).rstrip(b"=").decode()
+    return f"{header}.{body}.{sig}"
+
+def jwt_verify(token):
+    header, body, sig = token.split(".")
+    expected = base64.urlsafe_b64encode(
+        hmac.new(JWT_SECRET.encode(), f"{header}.{body}".encode(), hashlib.sha256).digest()
+    ).rstrip(b"=").decode()
+    if not hmac.compare_digest(sig, expected):
+        raise HTTPException(401, "Invalid or expired token")
+    payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    if payload.get("exp", 0) < int(time.time()):
+        raise HTTPException(401, "Invalid or expired token")
+    return payload
+```
+
+Palavras-passe:
+- PBKDF2-HMAC-SHA256.
+- 120000 iteracoes.
+- Salt aleatorio hexadecimal.
+- Comparacao por hmac.compare_digest.
+
+HMAC inter-regional:
+
+`app/main.py:117-118`
+
+```python
+def sign_payload(payload):
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(SERVICE_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+```
+
+O payload real e enviado com X-Node-Signature.
+
+TLS/HTTPS:
+NAO IMPLEMENTADO.
+- Frontend usa HTTP.
+- APIs regionais usam HTTP interno.
+- Gateway legado usa HTTP.
+- PostgreSQL nao usa TLS configurado.
+- Certificados: NAO IMPLEMENTADO.
+- mTLS: NAO IMPLEMENTADO.
+- openssl: NAO IMPLEMENTADO.
+
+Encriptacao em repouso:
+NAO IMPLEMENTADO no projecto.
+- PostgreSQL nao tem volume cifrado pelo ficheiro de configuracao.
+- Docker volumes nao usam cifra explicitamente.
+- Password hash e aplicado apenas a passwords.
+
+Segredos:
+- JWT_SECRET: valor por defeito demonstrativo.
+- SERVICE_SECRET: valor por defeito demonstrativo.
+- POSTGRES_PASSWORD: variavel .env ou valor demonstrativo.
+- Docker secrets: NAO IMPLEMENTADO.
+- Variavel .env: exemplo existe.
+
+`.env.example`
+
+```text
+# Valor de demonstracao; altere antes de expor o ambiente.
+POSTGRES_PASSWORD=altere-esta-password
+```
+
+Outras medidas:
+- Validacao de valor positivo com ate duas casas decimais.
+- Consultas parametrizadas/adaptadas pelo wrapper DatabaseConnection.
+- CORS allow_origins=["*"] permite todas as origens.
+- Nao existe rate limiting.
+- Auditoria existe em tabela.
+- Nao existe Web Application Firewall.
+- Nao existe MFA.
+- Password e dados reais nao devem ser usados neste prototipo.
+
+
+# 10. TESTES, VALIDACAO E TOLERANCIA A FALHAS
+
+Testes existentes:
+- tests/integration.sh:
+  - login;
+  - transferencia local;
+  - repeticao idempotente;
+  - transferencia inter-regional;
+  - simulacao logica de destino indisponivel;
+  - reativacao e recuperacao por worker.
+
+Execucao:
+
+```bash
+./iniciar_demo.sh --test
+```
+
+ou:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml up --build -d
+tests/integration.sh
+```
+
+Saidas esperadas:
+- LOCAL=COMPLETED
+- IDEMPOTENCY=OK
+- INTER=COMPLETED
+- FAILOVER=REROUTED
+- HOLD=HELD
+- RECOVERY=COMPLETED
+
+a) Transferencia bem-sucedida:
+
+```bash
+./iniciar_demo.sh
+curl -fsS -X POST http://localhost:8003/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"eu.client@bank.local","password":"Demo@123"}'
+
+curl -fsS -X POST http://localhost:8080/regional/europe/api/transfers \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H 'Content-Type: application/json' \
+  -d '{"source_account":"EU-100001","destination_account":"AF-100001","destination_region":"africa","amount":5.00,"description":"Demonstracao","idempotency_key":"teste-e2e"}'
+```
+
+Resultado esperado:
+- HTTP do destino COMPLETED;
+- estado da origem COMPLETED;
+- ledger destino CREDIT;
+- ledger origem DEBIT.
+
+Logs:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml logs --tail=100 europe
+docker compose -f infrastructure/docker-compose.yml logs --tail=100 africa
+```
+
+b) Falha real de no de processamento:
+
+```bash
+./gerir_nos.sh parar america
+docker compose -f infrastructure/docker-compose.yml ps america
+curl -fsS http://localhost:8002/api/health || true
+```
+
+Transferencia para America fica REROUTED depois de o valor estar guardado numa regiao ativa de failover.
+
+Recuperacao:
+
+```bash
+./gerir_nos.sh ligar america
+docker compose -f infrastructure/docker-compose.yml logs --tail=100 europe
+```
+
+Aguardar o worker; o estado deve passar a COMPLETED.
+
+c) Falha de replica da base de dados:
+NAO EXECUTAVEL como replica.
+
+Falha real de instancia PostgreSQL pode ser simulada com:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml stop postgres-america
+docker compose -f infrastructure/docker-compose.yml ps postgres-america
+```
+
+Comportamento real: America API nao tera uma base regional disponivel.
+
+Recuperacao:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml start postgres-america
+docker compose -f infrastructure/docker-compose.yml ps postgres-america
+```
+
+Nao existe replica nem failover automatico.
+
+d) Falha DFS:
+NAO IMPLEMENTADO. Nao existe servidor DFS para falhar.
+
+e) Falha a meio da transacao:
+- Se a regiao de destino estiver indisponivel, o valor e persistido num escrow de failover e a transferencia fica REROUTED.
+- A falha pode ser provocada por:
+
+```bash
+./gerir_nos.sh parar africa
+curl -fsS -X POST http://localhost:8080/regional/europe/api/transfers \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H 'Content-Type: application/json' \
+  -d '{"source_account":"EU-100001","destination_account":"AF-100001","destination_region":"africa","amount":1.25,"description":"Falha intermediaria","idempotency_key":"falha-1"}'
+```
+
+Esperado:
+- estado REROUTED e valor protegido na regiao de failover;
+- debito contabilistico na origem apos confirmacao do escrow;
+- worker entrega o credito quando o destino recuperar;
+- estado final COMPLETED, sem credito duplicado.
+
+Compensacao completa, reversao automatica ou 2PC: NAO IMPLEMENTADO.
+
+Metricas:
+- O endpoint de monitorizacao mede latencia em milissegundos.
+- Nao existem scripts de benchmark.
+- Nao existe Prometheus/Grafana.
+- Nao existe medicao persistida de throughput/latencia.
+
+
+# 11. ANALISE ARQUITECTURAL
+
+SPOF eliminados:
+- Existem tres APIs independentes.
+- Existem tres volumes PostgreSQL independentes.
+- Falha logica de um no e isolada pelo escrow em failover regional.
+
+SPOF ainda existentes:
+- Nginx/frontend e unico ponto de entrada publico local.
+- Nao existe load balancer.
+- Nao existem replicas de cada API.
+- Nao existe replica PostgreSQL.
+- Nao existe DNS externo/cluster.
+- Gateway legado nao participa no fluxo financeiro.
+- Docker Compose depende do Docker Engine do anfitriao.
+
+Escalabilidade horizontal:
+- Codigo pode ser replicado conceitualmente, mas nao existe replica configurada.
+- Nao existe Kubernetes, Swarm, autoscaling ou load balancer.
+- Docker Compose nao escala os nos.
+
+Decisoes que afetam latencia:
+- Healthchecks HTTP timeout de 1.2 segundos.
+- POST inter-regional timeout de 3 segundos.
+- Worker espera 3 segundos no arranque e depois 5 segundos por ciclo.
+- Nginx resolve nomes com TTL de 5 segundos.
+- Nao existe cache.
+- Comunicacao HTTP nao usa TLS, reduzindo overhead mas nao cifra dados.
+
+Limitacoes:
+- Fragmentacao regional nao replicada.
+- Saga simplificada sem compensacao completa.
+- Sem 2PC.
+- Sem TLS.
+- Sem DFS.
+- Sem NTP configurado.
+- Sem replicas PostgreSQL.
+- Sem failover automatico.
+- Sem load balancer.
+- Sem auditoria externa.
+- Sem orquestracao.
+- Sem testes de carga.
+- Sem monitorizacao persistente.
+- Modulo legado nao participa no fluxo financeiro.
+
+
+# 12. MAPEAMENTO DOS 10 CONTEUDOS DA DISCIPLINA
+
+| # | Conteudo | Implementado? | Ficheiros/Evidencia |
+|---|----------|---------------|---------------------|
+| 1 | Conceitos Gerais: rede, SO Linux, linguagens multiplas | Parcial | Dockerfile, docker-compose.yml, nginx.conf, LegacyGateway.java, app/main.py |
+| 2 | Arquitetura Distribuida vs Centralizada | Parcial | Tres nos regionais, DNS Docker, bases independentes |
+| 3 | Processamento e Transacoes Distribuidas: 2PC/Saga | Parcial | app/main.py, Saga simplificada, quarantine, outbox, recovery_worker |
+| 4 | Tecnicas de Seguranca: TLS, JWT, encriptacao | Parcial | JWT/PBKDF2/HMAC implementados; TLS/HTTPS nao implementado |
+| 5 | Interoperabilidade | Sim | REST Python/FastAPI, Java gateway JSON/XML |
+| 6 | Bases de Dados Distribuidas | Parcial | Tres PostgreSQL independentes, fragmentacao regional sem replicacao |
+| 7 | Sistemas Operativos Distribuidos: orquestracao, NTP | Parcial | Docker Compose e scripts; NTP nao implementado |
+| 8 | Sistemas de Ficheiros Distribuidos | Nao | Nao existem volumes partilhados, NFS, GlusterFS ou HDFS |
+| 9 | OMG e Arquitectura OMA | Nao/Parcial por analogia | REST/Nginx substitui parcialmente broker; nao existem CORBA/RMI/ORB |
+| 10 | Servicos Web Distribuidos | Sim | FastAPI REST/JSON, endpoints, gateway legado, Nginx |
+
+
+# 13. DIFICULDADES E MELHORIAS FUTURAS
+
+Dificuldades concretas:
+- O ficheiro REPORT.md identifica explicitamente as lacunas de DFS, replicacao PostgreSQL e TLS.
+- Nao existe replicacao PostgreSQL.
+- Nao existe failover automatico das instancias PostgreSQL; o failover da aplicacao usa escrow regional.
+- O 2PC nao esta implementado.
+- A compensacao da Saga nao reverte fundos depois de falhas complexas.
+- retry_count nao e incrementado pelo worker.
+- outbox controla a repeticao da aceitacao do escrow remoto.
+- O escrow protege o valor durante a indisponibilidade do destino; sem origem e sem qualquer armazenamento ativo nao e possivel aceitar novas transferencias.
+- Nao existem testes unitarios, apenas integracao Bash.
+- Nao existem benchmarks.
+- Nao existem logs persistentes no projecto.
+- CORS permite todas as origens.
+- Segredos usam valores demonstrativos.
+- Nao existe mTLS ou HTTPS.
+- O gateway legado nao participa diretamente nas transferencias.
+- Docker Compose nao define limites de CPU/memoria nem restart policies.
+- Nao existe sincronizacao de relogios.
+- Os volumes regionais nao constituem DFS.
+
+Melhorias futuras realistas:
+- Configurar NFS real, export/mount ou outro DFS.
+- Configurar replica PostgreSQL streaming e failover automatico.
+- Introduzir coordenador 2PC ou incrementar robustez da Saga.
+- Implementar compensacoes financeiras e reconciliacao.
+- Incrementar retry_count e backoff exponencial.
+- Implementar TLS/mTLS.
+- Rotacao de JWT_SECRET e SERVICE_SECRET.
+- Usar Docker secrets ou gestor externo.
+- Configurar NTP/chrony.
+- Adicionar healthchecks aplicacionais e restart policies.
+- Limitar CPU/memoria.
+- Adicionar replicas dos APIs e load balancer.
+- Integrar gateway legado no fluxo ou numa validacao real.
+- Criar OpenAPI/Swagger persistente.
+- Criar testes unitarios e de concorrencia.
+- Adicionar Prometheus/Grafana ou metricas persistentes.
+- Adicionar logs de auditoria centralizados.
+- Configurar HTTPS no Nginx.
+- Remover CORS global.
+- Adicionar rate limiting.
+
+
+# 14. ANEXOS
+
+Ficheiros relevantes:
+- infrastructure/docker-compose.yml
+- infrastructure/nginx.conf
+- Dockerfile
+- app/requirements.txt
+- app/core.py
+- app/main.py
+- tests/integration.sh
+- iniciar_demo.sh
+- gerir_nos.sh
+- legacy/LegacyGateway.java
+- .env.example
+- README.md
+- REPORT.md
+- docs/architecture.md
+
+Dockerfile completo:
+
+`Dockerfile`
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY app/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app /app
+RUN mkdir -p /data
+ENV PYTHONPATH=/app
+EXPOSE 8001
+CMD ["python","-m","uvicorn","main:app","--host","0.0.0.0","--port","8001"]
+```
+
+requirements.txt completo:
+
+`app/requirements.txt`
+
+```text
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+psycopg[binary]==3.2.3
+```
+
+Instrucoes de execucao:
+
+Pre-requisitos:
+- Docker Engine.
+- Docker Compose plugin.
+- curl.
+- Bash.
+- Ubuntu indicado no README.
+
+Arranque:
+
+```bash
+cp .env.example .env
+docker compose -f infrastructure/docker-compose.yml up --build -d
+```
+
+ou:
+
+```bash
+./iniciar_demo.sh
+```
+
+Com testes:
+
+```bash
+./iniciar_demo.sh --test
+```
+
+Estado:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml ps
+```
+
+Logs:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml logs -f europe
+```
+
+Parar:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml down
+```
+
+Portas:
+- 8001: API Africa
+- 8002: API America
+- 8003: API Europa
+- 8010: Gateway legado Java
+- 8080: Frontend Nginx
+
+Contas:
+- Administrador Supremo: admin@bank.local / Demo@123
+- Cliente Europa: eu.client@bank.local / Demo@123
+- Cliente Africa: af.client@bank.local / Demo@123
+- Cliente America: am.client@bank.local / Demo@123
+- Contas: EU-100001, AF-100001, AM-100001
+
+
+# 15. ACRONIMOS
+
+API - Application Programming Interface
+ACID - Atomicity, Consistency, Isolation, Durability
+AM - America
+AF - Africa
+BASH - Bourne Again Shell
+CAP - Consistency, Availability, Partition tolerance
+CORBA - Common Object Request Broker Architecture
+CORS - Cross-Origin Resource Sharing
+CPU - Central Processing Unit
+DB - Database
+DDL - Data Definition Language
+DNS - Domain Name System
+DFS - Distributed File System
+EU - Europa
+FASTAPI - Framework Python para APIs
+HMAC - Hash-based Message Authentication Code
+HTML - HyperText Markup Language
+HTTP - HyperText Transfer Protocol
+HTTPX - Biblioteca Python HTTP
+HTTPS - HTTP sobre TLS
+IDL - Interface Definition Language
+IP - Internet Protocol
+JDK - Java Development Kit
+JWT - JSON Web Token
+JSON - JavaScript Object Notation
+K8S - Kubernetes
+LDAP - NAO APARECE como tecnologia implementada
+MERMAID - Linguagem de diagramas
+MFA - Multi-Factor Authentication
+M2M - NAO APARECE
+NFS - Network File System
+NTP - Network Time Protocol
+OMG - Object Management Group
+OMA - Object Management Architecture
+ORB - Object Request Broker
+PBKDF2 - Password-Based Key Derivation Function 2
+PG/POSTGRES - PostgreSQL
+REST - Representational State Transfer
+RMI - Remote Method Invocation
+RPC - Remote Procedure Call
+SGBD - Sistema de Gestao de Bases de Dados
+SHA - Secure Hash Algorithm
+SPOF - Single Point of Failure
+SQL - Structured Query Language
+TLS - Transport Layer Security
+TTL - Time To Live
+UUID - Universally Unique Identifier
+Uvicorn - Servidor ASGI
+VM - Virtual Machine
+XML - Extensible Markup Language
+2PC - Two-Phase Commit
+
+
+LISTA FINAL DE NAO IMPLEMENTADO / NAO CONFIRMADO
+
+NAO IMPLEMENTADO:
+- Docker restart policies.
+- Limits de CPU e memoria.
+- Kubernetes/Docker Swarm/VirtualBox/VM.
+- Healthcheck aplicacional no Compose.
+- NTP/chrony/systemd-timesyncd.
+- NFS/GlusterFS/HDFS/Ceph/DFS real.
+- Testes concorrentes de DFS.
+- Replicacao PostgreSQL.
+- Multi-master PostgreSQL.
+- Sharding.
+- Cluster PostgreSQL.
+- Failover automatico PostgreSQL.
+- 2PC.
+- Compensacao completa da Saga.
+- CORBA/RMI/IDL/ORB/Registry.
+- gRPC.
+- SOAP/WSDL.
+- TLS/HTTPS.
+- mTLS.
+- Certificados.
+- Encriptacao em repouso de volumes ou base.
+- Docker secrets.
+- Rate limiting.
+- MFA.
+- Benchmark/load test.
+- Prometheus/Grafana.
+- Logs persistentes no projeto.
+- OpenAPI/Swagger estatico persistente.
+- Testes unitarios.
+- Replicas dos APIs.
+- Load balancer.
+- Autoscaling.
+- Redis ou cache distribuida.
+- DNS externo.
+
+NAO CONFIRMADO:
+- URL do repositorio Git.
+- Distribuicao Linux exacta do anfitriao.
+- IPs dinamicos dos containers.
+- Subnet Docker.
+- Gateway da rede Docker.
+- Driver explicito da rede Docker.
+- SO/distribuicao exacta das imagens com varias variantes.
